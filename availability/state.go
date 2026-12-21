@@ -70,7 +70,10 @@ func (s *State) add(source string, r Reading, pol healthpolicy.Policy) bool {
 	return true
 }
 
-func ttl(source string, p healthpolicy.Policy) int64 {
+func ttl(source string, p healthpolicy.Policy) int64 { return SourceTTL(source, p) }
+
+// SourceTTL returns the maximum accepted age of a reading in seconds.
+func SourceTTL(source string, p healthpolicy.Policy) int64 {
 	interval := p.PeerEvery
 	switch source {
 	case "core":
@@ -196,11 +199,12 @@ type Node struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Target
-	Relay   *RelayCheck `json:"relay,omitempty"`
-	Agent   string      `json:"-"`
-	Capable bool        `json:"capable"`
-	Live    bool        `json:"live"`
-	Paused  bool        `json:"paused"`
-	State   State       `json:"state"`
-	Updated time.Time   `json:"updated"`
+	Relay       *RelayCheck `json:"relay,omitempty"`
+	Agent       string      `json:"-"`
+	Capable     bool        `json:"capable"`
+	HeartbeatAt *time.Time  `json:"heartbeat_at,omitempty"`
+	Live        bool        `json:"live"`
+	Paused      bool        `json:"paused"`
+	State       State       `json:"state"`
+	Updated     time.Time   `json:"updated"`
 }

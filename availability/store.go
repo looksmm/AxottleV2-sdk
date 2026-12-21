@@ -32,14 +32,22 @@ const suspended = `EXISTS(SELECT FROM node_suppressions su WHERE su.node_id=n.id
  AND (su.expires_at IS NULL OR su.expires_at>now()) AND su.suppress_health)`
 
 func Inventory(ctx context.Context, db *sql.DB, pid string) ([]Node, error) {
+	return InventoryForReport(ctx, db, pid, "")
+}
+
+// InventoryForReport keeps the complete project roster for peer selection.
+// With a detail ID only that target's saved observations are read and decoded.
+// Other entries then contain identity and eligibility only.
+func InventoryForReport(ctx context.Context, db *sql.DB, pid, detailID string) ([]Node, error) {
 	rows, err := db.QueryContext(ctx, `SELECT n.id,n.name,coalesce(n.ip::text,''),lower(trim(trailing '.' from coalesce(n.domain,''))),
  coalesce(a.id,''),coalesce(a.capabilities_json->>'can_check_availability'='true',false),
- coalesce(a.status='online' AND a.last_heartbeat_at>now()-interval '2 minutes',false),`+suspended+`,
+ a.last_heartbeat_at,coalesce(a.status='online' AND a.last_heartbeat_at>=now()-interval '2 minutes',false),`+suspended+`,
  coalesce(s.value_json,'{}'),coalesce(s.updated_at,'epoch'),`+relayCheck+`
- FROM nodes n LEFT JOIN LATERAL (SELECT id,status,last_heartbeat_at,capabilities_json FROM agents WHERE node_id=n.id
- ORDER BY last_heartbeat_at DESC NULLS LAST LIMIT 1) a ON true
- LEFT JOIN system_settings s ON s.key='availability.v1.'||n.id
- WHERE n.project_id=$1 AND `+managed+` ORDER BY n.name,n.id`, pid)
+ FROM nodes n LEFT JOIN LATERAL (SELECT id,status, CASE WHEN last_heartbeat_at BETWEEN enrolled_at AND now()+interval '30 seconds'
+ THEN last_heartbeat_at END AS last_heartbeat_at,capabilities_json FROM agents WHERE node_id=n.id
+ ORDER BY enrolled_at DESC, id LIMIT 1) a ON true
+ LEFT JOIN system_settings s ON s.key='availability.v1.'||n.id AND ($2='' OR n.id=$2)
+ WHERE n.project_id=$1 AND `+managed+` ORDER BY n.name,n.id`, pid, detailID)
 	if err != nil {
 		return nil, err
 	}
@@ -48,11 +56,16 @@ func Inventory(ctx context.Context, db *sql.DB, pid string) ([]Node, error) {
 	for rows.Next() {
 		var n Node
 		var raw, binding []byte
-		if err = rows.Scan(&n.ID, &n.Name, &n.IP, &n.Host, &n.Agent, &n.Capable, &n.Live, &n.Paused, &raw, &n.Updated, &binding); err != nil {
+		if err = rows.Scan(&n.ID, &n.Name, &n.IP, &n.Host, &n.Agent, &n.Capable, &n.HeartbeatAt, &n.Live, &n.Paused, &raw, &n.Updated, &binding); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(binding, &n.Relay); err != nil {
 			return nil, err
+		}
+		if detailID != "" && n.ID != detailID {
+			n.Updated = time.Time{}
+			list = append(list, n)
+			continue
 		}
 		if json.Unmarshal(raw, &n.State) != nil || n.State.Project != pid || n.State.Target != n.Target || n.State.Agent != n.Agent || n.State.Sources == nil || !n.Relay.equal(n.State.Relay) {
 			n.State = State{Target: n.Target, Relay: n.Relay, Project: pid, Agent: n.Agent, Sources: map[string]Reading{}, Signal: Signal{Status: "unknown"}}
