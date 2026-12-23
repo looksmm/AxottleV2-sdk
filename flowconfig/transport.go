@@ -29,14 +29,14 @@ func (v *XHTTP) Scan(src any) error {
 	case []byte:
 		b = x
 	default:
-		return errInvalid
+		return ErrInvalid
 	}
 	if json.Unmarshal(b, v) != nil || !v.Valid() {
-		return errInvalid
+		return ErrInvalid
 	}
 	return nil
 }
-func (v XHTTP) raw() string { b, _ := json.Marshal(v); return string(b) }
+func (v XHTTP) RawJSON() string { b, _ := json.Marshal(v); return string(b) }
 func transportRange(s string, low, high int) bool {
 	if s == "" {
 		return true

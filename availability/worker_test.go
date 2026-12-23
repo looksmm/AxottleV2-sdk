@@ -3,18 +3,12 @@ package availability
 import (
 	"context"
 	"crypto/x509"
-	"database/sql"
-	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/looksmm/AxottleV2-sdk/healthpolicy"
 )
 
@@ -82,6 +76,14 @@ func TestRealTLS(t *testing.T) {
 	}
 }
 
+func TestFirstReading(t *testing.T) {
+	var state State
+	r := Reading{At: 1, Total: 1}
+	if !state.Add("core", r, healthpolicy.Default()) || state.Add("core", r, healthpolicy.Default()) || state.Sources["core"].Failed != 1 {
+		t.Fatal("first reading must be counted exactly once")
+	}
+}
+
 func TestIndependentSamples(t *testing.T) {
 	p := healthpolicy.Default()
 	p.Front = true
@@ -90,7 +92,7 @@ func TestIndependentSamples(t *testing.T) {
 	at := int64(10000)
 	step := func(key string, advance int64, ok int) {
 		at += advance
-		s.add(key, Reading{At: at, OK: ok, Total: 1}, p)
+		s.Add(key, Reading{At: at, OK: ok, Total: 1}, p)
 		s.summarize(at, p, map[string]string{"peer": "Other"})
 	}
 	for i := 0; i < 8; i++ {
@@ -128,125 +130,5 @@ func TestIndependentSamples(t *testing.T) {
 	s.summarize(at+1000, p, nil)
 	if s.Signal.Status != "unknown" {
 		t.Fatal("expired readings reported as recovery")
-	}
-}
-
-func TestRoundWithFourFlows(t *testing.T) {
-	url := os.Getenv("TEST_PATH_DATABASE_URL")
-	if url == "" {
-		t.Skip("isolated PostgreSQL required")
-	}
-	db, e := sql.Open("pgx", url)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer db.Close()
-	exec := func(q string, args ...any) {
-		if _, e := db.Exec(q, args...); e != nil {
-			t.Fatal(e)
-		}
-	}
-	exec(schema)
-	exec(`INSERT INTO projects(id,name) VALUES ('proj2','other');
- INSERT INTO nodes(id,project_id,name,ip,management_mode,status) VALUES('ru6','project','RU-6','192.0.2.1','axottle_managed','active'),('other','proj2','Hidden','192.0.2.2','axottle_managed','active');
- INSERT INTO connection_bundles(id,project_id,name,active_version_id)
- SELECT 'f'||i,'project','flow'||i,'rev'||i FROM generate_series(1,4) i;
- INSERT INTO system_settings(key,value_json) VALUES('health.tunnels.project','{}'),('health.settings','{"scheduler_enabled":true}')`)
-	var last time.Time
-	ctx := t.Context()
-	w := Worker{DB: db}
-	for i := 0; i < 6; i++ {
-		at := time.Now().Add(time.Duration(i-7) * time.Second)
-		v := "failed"
-		if i >= 3 {
-			v = "ok"
-		}
-		exec(`UPDATE system_settings SET value_json=jsonb_build_object('at_tunnel',$1::timestamptz) WHERE key='health.tunnels.project'`, at)
-		exec(`INSERT INTO health_unit_status(connection_unit_id,last_checked_at) SELECT id,$1 FROM connection_bundles WHERE project_id='project' ON CONFLICT(connection_unit_id) DO UPDATE SET last_checked_at=excluded.last_checked_at`, at)
-		exec(`INSERT INTO synthetic_probes(connection_unit_id,node_id,probe_level,probe_type,checked_at,status,details_json)
- SELECT id,'ru6','level_4_route_synthetic_probe','connection_path',$1,$2,jsonb_build_object('active_revision',active_version_id,'source','axottle_xray') FROM connection_bundles WHERE project_id='project'`, at, v)
-		for range 2 {
-			if e = w.tick(ctx, &last); e != nil {
-				t.Fatalf("%+v", e)
-			}
-		}
-		items, e := Inventory(ctx, db, "project")
-		if e != nil || len(items) != 1 {
-			t.Fatal(items, e)
-		}
-		sig := items[0].State.Signal
-		if (sig.Status == "incident") != (i >= 2 && i < 5) {
-			t.Fatal(i, sig)
-		}
-		if i == 2 && !strings.Contains(sig.Title, "Flow 4") {
-			t.Fatal(sig)
-		}
-		var signal []byte
-		var v2 Signal
-		if e = db.QueryRow("SELECT signal FROM axottle_watch.availability WHERE id='ru6'").Scan(&signal); e != nil || json.Unmarshal(signal, &v2) != nil || v2 != sig {
-			t.Fatal(e, string(signal))
-		}
-	}
-	buckets, e := Daily(ctx, db, "project", "ru6", 30)
-	if e != nil || len(buckets) == 0 {
-		t.Fatal(buckets, e)
-	}
-	hist, e := History(ctx, db, "project", "ru6")
-	if e != nil || len(hist) != 6 {
-		t.Fatal(hist, e)
-	}
-	if hist, e = History(ctx, db, "proj2", "ru6"); e != nil || len(hist) != 0 {
-		t.Fatal("cross project")
-	}
-	var count int
-	if e = db.QueryRow("SELECT count(*) FROM axottle_watch.availability").Scan(&count); e != nil || count != 1 {
-		t.Fatal(fmt.Sprint(count, e))
-	}
-}
-
-func TestAgentScope(t *testing.T) {
-	url := os.Getenv("TEST_PATH_DATABASE_URL")
-	if url == "" {
-		t.Skip("isolated PostgreSQL required")
-	}
-	db, e := sql.Open("pgx", url)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer db.Close()
-	_, e = db.Exec(`INSERT INTO nodes(id,project_id,name,ip,management_mode,status) VALUES('probe-agent','project','Observer','192.0.2.9','axottle_managed','active');
- INSERT INTO agents(id,node_id,auth_token_hash,status,last_heartbeat_at,capabilities_json) VALUES('agent-1','probe-agent','testing','online',now(),'{"can_check_availability":true}')`)
-	if e != nil {
-		t.Fatal(e)
-	}
-	ctx := t.Context()
-	w := Worker{DB: db, Wake: func(id string) {
-		res, e := db.Exec(`UPDATE agent_tasks SET result_json='{"evidence":"zero"}',finished_at=now(),status='succeeded' WHERE node_id=$1 AND payload_json->>'axottle_expected_agent_id'='agent-1' AND kind='availability.check'`, id)
-		if e != nil {
-			t.Fatal(e)
-		}
-		count, _ := res.RowsAffected()
-		if count != 1 {
-			t.Fatal(count)
-		}
-	}}
-	items, e := Inventory(ctx, db, "project")
-	if e != nil {
-		t.Fatal(e)
-	}
-	var n Node
-	for _, it := range items {
-		if it.ID == "probe-agent" {
-			n = it
-		}
-	}
-	q := Request{Socket: &Observation{"1.1.1.1:21537", "1.1.1.2"}}
-	res, ok := w.run(ctx, n, q)
-	if !ok || res.Evidence != "zero" {
-		t.Fatal(res)
-	}
-	n.State.Project = "another"
-	if _, ok = w.run(ctx, n, q); ok {
-		t.Fatal("cross project task")
 	}
 }

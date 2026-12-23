@@ -41,6 +41,9 @@ type Config struct {
 
 var domain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// ValidDomain reports whether s matches a normalized public hostname syntax.
+func ValidDomain(s string) bool { return domain.MatchString(s) }
+
 // First version: bind the single inventory IPv4 address, never wildcard/dual
 // stack. The downstream bridge controls its own egress (including IPv6).
 func Public(ip string) bool {
