@@ -68,6 +68,9 @@ func TestTelegramRecovery(t *testing.T) {
 	}{
 		{400, "message is not modified", ErrNotModified},
 		{400, "message to edit not found", ErrNotEditable},
+		{400, "Bad Request: there is no media in the message to edit", ErrNotEditable},
+		{400, "Bad Request: there is no text in the message to edit", ErrNotEditable},
+		{500, "there is no media in the message to edit", nil},
 		{400, "wrong file identifier/HTTP URL specified", ErrImage},
 		{400, "BUTTON_ICON_CUSTOM_EMOJI_ID_INVALID", ErrDecorations},
 		{400, "CUSTOM_EMOJI_NOT_ALLOWED", ErrDecorations},
