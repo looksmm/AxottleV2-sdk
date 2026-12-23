@@ -40,7 +40,8 @@ type State struct {
 	Next    int                `json:"next"`
 }
 
-func (s *State) add(source string, r Reading, pol healthpolicy.Policy) bool {
+// Add records a strictly newer reading and updates its incident counters.
+func (s *State) Add(source string, r Reading, pol healthpolicy.Policy) bool {
 	old := s.Sources[source]
 	if r.At <= old.At {
 		return false
@@ -65,6 +66,9 @@ func (s *State) add(source string, r Reading, pol healthpolicy.Policy) bool {
 				r.Alarm = false
 			}
 		}
+	}
+	if s.Sources == nil {
+		s.Sources = make(map[string]Reading)
 	}
 	s.Sources[source] = r
 	return true
@@ -207,4 +211,28 @@ type Node struct {
 	Paused      bool        `json:"paused"`
 	State       State       `json:"state"`
 	Updated     time.Time   `json:"updated"`
+}
+
+type Event struct {
+	Source string `json:"source"`
+	Reading
+}
+
+type Bucket struct {
+	Day    int64  `json:"day"`
+	Source string `json:"source"`
+	OK     int    `json:"ok"`
+	Total  int    `json:"total"`
+}
+
+type TransitExit struct {
+	ID      string
+	Address string
+}
+
+type TransitResult struct {
+	Name   string `json:"name"`
+	IP     string `json:"address"`
+	Active bool   `json:"active"`
+	Code   string `json:"code"`
 }

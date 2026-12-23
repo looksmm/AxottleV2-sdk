@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,7 +47,8 @@ var excluded = func() []netip.Prefix {
 	return out
 }()
 
-func public(a netip.Addr) bool {
+// PublicIP reports whether a is a globally routable, non-reserved address.
+func PublicIP(a netip.Addr) bool {
 	if !a.IsGlobalUnicast() || a.IsPrivate() || a.Is4In6() || (a.Is6() && !netip.MustParsePrefix("2000::/3").Contains(a)) {
 		return false
 	}
@@ -57,9 +59,23 @@ func public(a netip.Addr) bool {
 	}
 	return true
 }
+
+// Valid reports whether s contains a sanitized, bounded peer measurement.
+func (s Sample) Valid() bool {
+	if s.Client != "" || s.Evidence != "" || !slices.Contains([]string{"dns", "dns_mismatch", "tcp", "tls", "tls_timeout", "certificate", "http", "ok"}, s.Code) {
+		return false
+	}
+	for _, n := range []int{s.DNS, s.TCP, s.TLS, s.Elapsed, s.Read, s.Sent} {
+		if n < 0 || n > 1048576 {
+			return false
+		}
+	}
+	return s.HTTP >= 0 && s.HTTP < 600 && (s.Code != "ok" || s.TCP > 0 && s.TLS > 0 && s.HTTP >= 200 && s.HTTP < 500)
+}
+
 func (t Target) Valid() bool {
 	ip, e := netip.ParseAddr(t.IP)
-	if e != nil || !public(ip) || len(t.Host) > 253 || !strings.Contains(t.Host, ".") || net.ParseIP(t.Host) != nil {
+	if e != nil || !PublicIP(ip) || len(t.Host) > 253 || !strings.Contains(t.Host, ".") || net.ParseIP(t.Host) != nil {
 		return false
 	}
 	for _, l := range strings.Split(t.Host, ".") {
@@ -93,7 +109,7 @@ func (q Request) Execute(ctx context.Context) (Result, error) {
 	if q.Socket != nil && len(q.Targets) == 0 && !q.Transit {
 		c, e := netip.ParseAddrPort(q.Socket.Client)
 		a, err := netip.ParseAddr(q.Socket.Local)
-		if e != nil || err != nil || !public(c.Addr()) || !public(a) || c.Port() < 1024 || c.Addr().Is4() != a.Is4() {
+		if e != nil || err != nil || !PublicIP(c.Addr()) || !PublicIP(a) || c.Port() < 1024 || c.Addr().Is4() != a.Is4() {
 			return Result{}, errors.New("invalid observation")
 		}
 		return Result{Evidence: observe(ctx, c, a)}, nil
@@ -125,7 +141,8 @@ func (q Request) Execute(ctx context.Context) (Result, error) {
 	return out, nil
 }
 
-type inspect func(Observation) <-chan string
+// Inspect observes a local socket handshake on a target agent during a probe.
+type Inspect func(Observation) <-chan string
 
 // This metadata exists only in Core. Agent requests still require a matching
 // public A/AAAA record and have no input fields for a port or alternative SNI.
@@ -135,11 +152,11 @@ type RelayCheck struct {
 	Generation int64  `json:"generation,omitempty"`
 }
 
-func (r *RelayCheck) equal(other *RelayCheck) bool {
+func (r *RelayCheck) Equal(other *RelayCheck) bool {
 	return r == other || (r != nil && other != nil && *r == *other)
 }
 
-func (n Node) peerEligible() bool { return !n.Paused && n.Relay == nil }
+func (n Node) PeerEligible() bool { return !n.Paused && n.Relay == nil }
 
 func (n Node) Valid() bool {
 	r := n.Relay
@@ -151,7 +168,7 @@ func (n Node) Valid() bool {
 		(n.Host == "" || n.Target.Valid()) && (Target{IP: n.IP, Host: r.SNI}).Valid()
 }
 
-func Check(ctx context.Context, t Target, inspect inspect) Sample {
+func Check(ctx context.Context, t Target, inspect Inspect) Sample {
 	return (Node{Target: t}).CheckFront(ctx, inspect)
 }
 
@@ -163,7 +180,7 @@ func (n Node) frontEndpoint() (string, Target) {
 	return net.JoinHostPort(n.IP, strconv.Itoa(port)), t
 }
 
-func (n Node) CheckFront(ctx context.Context, inspect inspect) (r Sample) {
+func (n Node) CheckFront(ctx context.Context, inspect Inspect) (r Sample) {
 	if !n.Valid() {
 		return Sample{Code: "unsupported"}
 	}
@@ -245,7 +262,7 @@ func (w *wire) Read(b []byte) (int, error) {
 	w.read += n
 	return n, err
 }
-func exchange(ctx context.Context, c net.Conn, t Target, inspect inspect, r Sample, roots *x509.CertPool) Sample {
+func exchange(ctx context.Context, c net.Conn, t Target, inspect Inspect, r Sample, roots *x509.CertPool) Sample {
 	deadline, _ := ctx.Deadline()
 	c.SetDeadline(deadline)
 	w := &wire{Conn: c}

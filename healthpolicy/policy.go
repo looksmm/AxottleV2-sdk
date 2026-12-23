@@ -2,8 +2,6 @@
 package healthpolicy
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,24 +132,6 @@ func (p Policy) Apply(raw []byte, patch bool) (Policy, error) {
 	slices.Sort(channels)
 	p.Channels = channels
 	return p, nil
-}
-
-type Reader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func Load(ctx context.Context, db Reader) (Policy, string, error) {
-	var raw []byte
-	var at time.Time
-	err := db.QueryRowContext(ctx, `SELECT value_json,updated_at FROM system_settings WHERE key='health.settings'`).Scan(&raw, &at)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Default(), "initial", nil
-	}
-	if err != nil {
-		return Policy{}, "", err
-	}
-	p, err := Default().Apply(raw, false)
-	return p, at.UTC().Format(time.RFC3339Nano), err
 }
 
 // Runtime contains only non-sensitive observations for the settings page.

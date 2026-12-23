@@ -1,11 +1,10 @@
 package flowconfig
 
 import (
-	"context"
 	"crypto/sha256"
-	"database/sql"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 
@@ -208,22 +207,26 @@ func (paths RelayPaths) Consistent(legacy Relays) bool {
 	return true
 }
 
-func (paths RelayPaths) Resolve(ctx context.Context, db tcprelay.Rows, project string, legacy Relays) (map[string]tcprelay.Binding, error) {
-	if len(paths) == 0 {
-		return legacy.Resolve(ctx, db, project)
+// Older editors stored priority only in the condition, others in the edge.
+func (e *GraphEdge) NormalizePriority() error {
+	if val, has := e.Condition["priority"]; has {
+		n, ok := val.(float64)
+		if !ok || n < 0 || n > math.MaxInt32 || math.Trunc(n) != n {
+			return errors.New("Некорректный приоритет связи.")
+		}
+		if n > 0 {
+			e.Priority = int(n)
+		} else {
+			delete(e.Condition, "priority")
+		}
 	}
-	if !paths.Consistent(legacy) {
-		return nil, tcprelay.ErrBinding
+	if e.Priority < 0 || int64(e.Priority) > math.MaxInt32 {
+		return errors.New("Некорректный приоритет связи.")
 	}
-	available, err := tcprelay.Available(ctx, db, project)
-	if err != nil {
-		return nil, err
+	if e.Priority == 0 {
+		e.Priority = 100
 	}
-	matched, bad := paths.Match(available)
-	if bad != "" {
-		return nil, tcprelay.ErrBinding
-	}
-	return matched, nil
+	return nil
 }
 
 // Present old per-Flow settings as stable graph nodes on read. Nothing is
@@ -308,34 +311,6 @@ func ProjectRelays(flow string, blocks []GraphBlock, edges []GraphEdge, legacy R
 		}
 	}
 	return blocks, edges, nil
-}
-
-func DraftLegacy(ctx context.Context, tx *sql.Tx, flow string) (Relays, error) {
-	var legacy Relays
-	err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT tcp_relays FROM axottle_flow_configurator WHERE bundle_id=$1),'')`, flow).Scan(&legacy)
-	return legacy, err
-}
-
-// Restoring a historical version must also restore its own legacy binding,
-// never the settings of the draft being replaced.
-func RestoreRelays(ctx context.Context, tx *sql.Tx, flow, plan string, blocks []GraphBlock) error {
-	var old Relays
-	if !HasRelay(blocks) && plan != "" {
-		var raw []byte
-		if err := tx.QueryRowContext(ctx, `SELECT coalesce(p.summary_json#>'{configurator,tcp_relays}','{}'::jsonb)
-   FROM flow_compile_plans p WHERE p.bundle_id=$1 AND p.id=$2`, flow, plan).Scan(&raw); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(raw, &old); err != nil {
-			return err
-		}
-	}
-	if old != "" {
-		_, err := tx.ExecContext(ctx, `INSERT INTO axottle_flow_configurator(bundle_id,mode,tcp_relays) VALUES($1,'inject_hosts',$2) ON CONFLICT(bundle_id) DO UPDATE SET tcp_relays=excluded.tcp_relays,updated_at=now()`, flow, string(old))
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE axottle_flow_configurator SET tcp_relays='',updated_at=now() WHERE bundle_id=$1 AND tcp_relays<>''`, flow)
-	return err
 }
 
 // A new block can be placed before its listener is chosen. Once bound, the
