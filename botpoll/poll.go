@@ -60,7 +60,8 @@ func classify(status int, description string, delay int) error {
 		switch {
 		case has("message is not modified", "canceled by new edit", "cancelled by new edit"):
 			return ErrNotModified
-		case has("message to edit not found", "message can't be edited", "message can not be edited", "message_id_invalid", "message edit time expired", "message_edit_time_expired"):
+		case has("there is no media in the message", "there is no text in the message",
+			"message to edit not found", "message can't be edited", "message can not be edited", "message_id_invalid", "message edit time expired", "message_edit_time_expired"):
 			return ErrNotEditable
 		case has("custom emoji", "custom_emoji", "button_style", "button style", "customemoji", "emoji_id_invalid", "emoji id", "button_icon", "emoji_not_allowed", "document_invalid"):
 			return ErrDecorations
