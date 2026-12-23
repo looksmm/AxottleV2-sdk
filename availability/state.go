@@ -23,14 +23,17 @@ type Reading struct {
 }
 
 type Signal struct {
-	Status  string `json:"status"`
-	Title   string `json:"title"`
-	Percent int    `json:"percent"`
-	Delta   int    `json:"delta"`
-	Since   int64  `json:"since"`
+	Statistics *PeerStatistics `json:"statistics,omitempty"`
+	Status     string          `json:"status"`
+	Title      string          `json:"title"`
+	Percent    int             `json:"percent"`
+	Delta      int             `json:"delta"`
+	Since      int64           `json:"since"`
 }
 
 type State struct {
+	peerPolicy PeerPolicy
+	countries  map[string]string
 	Target
 	Relay   *RelayCheck        `json:"relay,omitempty"`
 	Project string             `json:"project"`
@@ -122,14 +125,25 @@ func (s *State) summarize(now int64, p healthpolicy.Policy, peers map[string]str
 	// Confirmation is independent for each source. A passing peer cannot
 	// close an incident on Core. Unknown measurements are never recovery.
 	var alerts []string
+	var stats PeerStatistics
 	for key, r := range s.Sources {
 		if key == "core" && !p.Front || key != "core" && key != "xray" && (!p.Peers || peers[key] == "") {
 			delete(s.Sources, key)
-			retired = retired || r.Alarm
+			retired = retired || (r.Alarm && !s.Signal.StatisticsOnly(key))
 			continue
 		}
 		r.Stale = now-r.At > ttl(key, p) || r.At > now+60
 		s.Sources[key] = r
+		if s.peerPolicy.StatisticsOnly(key, s.countries[key]) {
+			stats.Sources = append(stats.Sources, key)
+			if !r.Stale && r.Total > 0 && r.OK >= 0 && r.OK <= r.Total && r.Code != "" && r.Code != "unknown" && r.Code != "unsupported" {
+				stats.Total++
+				if r.OK == r.Total && r.Code == "ok" && r.HTTP < 500 {
+					stats.OK++
+				}
+			}
+			continue
+		}
 		if r.Stale || r.Total == 0 {
 			unknown = true
 			continue
@@ -182,6 +196,10 @@ func (s *State) summarize(now int64, p healthpolicy.Policy, peers map[string]str
 		lines = append(lines, msg)
 	}
 	sig := Signal{Status: "ok", Title: strings.Join(lines, "\n"), Percent: rate, Delta: p.Delta}
+	if len(stats.Sources) > 0 {
+		slices.Sort(stats.Sources)
+		sig.Statistics = &stats
+	}
 	if bad {
 		if recovering && s.Signal.Status == "incident" {
 			sig.Percent = s.Signal.Percent
@@ -200,8 +218,9 @@ func (s *State) summarize(now int64, p healthpolicy.Policy, peers map[string]str
 }
 
 type Node struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	Country string `json:"-"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
 	Target
 	Relay       *RelayCheck `json:"relay,omitempty"`
 	Agent       string      `json:"-"`
