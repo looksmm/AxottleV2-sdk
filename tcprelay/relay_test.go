@@ -52,3 +52,26 @@ func TestRelaySiteValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayPinnedEndpoint(t *testing.T) {
+	c := Config{ListenIP: "1.2.3.4", TargetIP: "2606:4700:4700::1111", TargetPort: 9443, Port: 8443, ServerName: "bridge.example.org", Limit: 32}
+	if !c.Valid() || c.Upstream() != "[2606:4700:4700::1111]:9443" || c.Listener() != "1.2.3.4:8443" || Public(c.TargetIP) {
+		t.Fatal(c)
+	}
+	c.ListenIP, c.TargetIP = c.TargetIP, c.ListenIP
+	c.TargetPort = 0
+	if !c.Valid() || c.Listener() != "[2606:4700:4700::1111]:8443" || c.Upstream() != "1.2.3.4:443" {
+		t.Fatal(c)
+	}
+	for _, v := range []int{-1, 22, 80, 65536} {
+		c.TargetPort = v
+		if c.Valid() {
+			t.Fatal(v)
+		}
+	}
+	for _, v := range []string{"::", "::1", "fc00::1", "fe80::a", "::ffff:1.2.3.4", "2001:db8::1", "2002::1", "2606:4700::1%en0"} {
+		if RelayIP(v) {
+			t.Fatal(v)
+		}
+	}
+}

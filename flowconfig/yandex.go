@@ -16,7 +16,11 @@ type YandexOrigin struct {
 }
 
 const YandexPort = 9003
-const YandexChunkSize = 16384
+
+// Limit both an individual field and the raw data encoded into a single GET.
+// Reducing only the field size still allows a request with many large fields.
+const YandexChunkSize = 4096
+const YandexUploadBytes = 4096
 
 func NewYandexOrigin(id, origin, address string) YandexOrigin {
 	sum := sha256.Sum256([]byte("axottle-cdn-v1/" + id + "/" + origin))
@@ -37,7 +41,7 @@ func YandexClient(path string) map[string]any {
 	}
 	return map[string]any{
 		"path": path, "noSSEHeader": true, "uplinkHTTPMethod": "GET", "uplinkDataPlacement": "header", "uplinkDataKey": "X-Data",
-		"uplinkChunkSize": YandexChunkSize, "scMaxEachPostBytes": 32768, "scMinPostsIntervalMs": 10, "serverMaxHeaderBytes": 65536,
+		"uplinkChunkSize": YandexChunkSize, "scMaxEachPostBytes": YandexUploadBytes, "scMinPostsIntervalMs": 10, "serverMaxHeaderBytes": 65536,
 		"xPaddingBytes": "100-1000", "xPaddingKey": "_token", "xPaddingHeader": "X-Signature", "xPaddingMethod": "tokenish", "xPaddingPlacement": "query", "xPaddingObfsMode": true,
 		"xmux": map[string]any{"cMaxReuseTimes": 64, "maxConnections": 4, "hKeepAlivePeriod": 30, "hMaxRequestTimes": "200-400", "hMaxReusableSecs": "900-1800"},
 	}
@@ -47,6 +51,8 @@ func (y YandexOrigin) Server() map[string]any {
 	if x == nil {
 		return nil
 	}
+	// The listener must continue to accept previously issued client profiles.
+	x["uplinkChunkSize"], x["scMaxEachPostBytes"] = 16384, 32768
 	x["host"], x["mode"], x["scMaxBufferedPosts"], x["scStreamUpServerSecs"] = "", "packet-up", 30, "20-80"
 	return x
 }
