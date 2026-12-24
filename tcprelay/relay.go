@@ -34,6 +34,7 @@ type Config struct {
 	Backend    Backend `json:"backend,omitempty"`
 	ListenIP   string  `json:"listen_ip"`
 	Port       int     `json:"port"`
+	TargetPort int     `json:"target_port,omitempty"`
 	TargetIP   string  `json:"target_ip"`
 	ServerName string  `json:"server_name"`
 	Limit      int     `json:"limit"`
@@ -59,8 +60,36 @@ func Public(ip string) bool {
 	return true
 }
 
+// Keep Public IPv4-only for callers that require an IPv4 socket. A relay
+// can also pin a single global IPv6 literal. Reject mapped and scoped IPs.
+func RelayIP(ip string) bool {
+	if Public(ip) {
+		return true
+	}
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Zone() != "" || a.String() != ip || !netip.MustParsePrefix("2000::/3").Contains(a) {
+		return false
+	}
+	for _, p := range []string{"2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"} {
+		if netip.MustParsePrefix(p).Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// Zero is the original, implicit HTTPS port on the wire.
+func (c Config) BridgePort() int {
+	if c.TargetPort == 0 {
+		return 443
+	}
+	return c.TargetPort
+}
+func (c Config) Upstream() string { return net.JoinHostPort(c.TargetIP, strconv.Itoa(c.BridgePort())) }
+func (c Config) Listener() string { return net.JoinHostPort(c.ListenIP, strconv.Itoa(c.Port)) }
+
 func (c Config) Valid() bool {
-	return c.SiteAllowed() && c.Backend.Valid() && Public(c.ListenIP) && Public(c.TargetIP) && c.TargetIP != c.ListenIP &&
+	return c.SiteAllowed() && c.Backend.Valid() && RelayIP(c.ListenIP) && RelayIP(c.TargetIP) && (c.BridgePort() == 443 || c.BridgePort() >= 1024 && c.BridgePort() <= 65535) && c.TargetIP != c.ListenIP &&
 		(c.Port == 443 || c.Port >= 1024 && c.Port <= 65535) && c.Limit >= 16 && c.Limit <= 4096 &&
 		validName(c.ServerName)
 }
@@ -71,14 +100,14 @@ func (c Config) Probe(ctx context.Context, public bool) error {
 	if !c.Valid() {
 		return errors.New("Некорректные параметры TCP-ретранслятора")
 	}
-	endpoint := net.JoinHostPort(c.TargetIP, "443")
+	endpoint := c.Upstream()
 	if public {
-		endpoint = net.JoinHostPort(c.ListenIP, strconv.Itoa(c.Port))
+		endpoint = c.Listener()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	dialer := tls.Dialer{Config: &tls.Config{ServerName: c.ServerName, MinVersion: tls.VersionTLS12}}
-	conn, err := dialer.DialContext(ctx, "tcp4", endpoint)
+	conn, err := dialer.DialContext(ctx, "tcp", endpoint)
 	if err != nil {
 		return errors.New("Не удалось подтвердить TLS на " + endpoint + " для " + c.ServerName)
 	}

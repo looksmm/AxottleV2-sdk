@@ -3,6 +3,7 @@ package flowconfig
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 )
 
 // CDNProbe checks the HTTP part of the path. The larger probe exercises
-// the same header size as one XHTTP upload chunk, without any user data.
+// the encoded size of one maximum upload, without any user data.
 func CDNProbe(ctx context.Context, address, path string, large bool) (*http.Request, string, error) {
 	if !WebDomain(address) || !cdnPath.MatchString(path) {
 		return nil, "", errors.New("Некорректный адрес или путь CDN.")
@@ -26,7 +27,7 @@ func CDNProbe(ctx context.Context, address, path string, large bool) (*http.Requ
 		return nil, "", err
 	}
 	if large {
-		req.Header.Set("X-Axottle-Check", strings.Repeat("x", YandexChunkSize))
+		req.Header.Set("X-Axottle-Check", strings.Repeat("x", base64.RawURLEncoding.EncodedLen(YandexUploadBytes)))
 	}
 	return req, nonce, nil
 }

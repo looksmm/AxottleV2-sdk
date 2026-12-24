@@ -41,7 +41,7 @@ func (c Config) ProbeSite(ctx context.Context, secure bool) error {
 	transport := &http.Transport{
 		DisableKeepAlives: true, DisableCompression: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort(c.ListenIP, port))
+			return (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(c.ListenIP, port))
 		},
 		TLSClientConfig: &tls.Config{ServerName: c.Site.Domain, MinVersion: tls.VersionTLS12},
 	}
@@ -77,7 +77,7 @@ func (c Config) ProbeRejection(ctx context.Context) error {
 			sni = "other.invalid"
 		}
 		d := net.Dialer{}
-		raw, err := d.DialContext(op, "tcp4", net.JoinHostPort(c.ListenIP, "443"))
+		raw, err := d.DialContext(op, "tcp", net.JoinHostPort(c.ListenIP, "443"))
 		if err != nil {
 			return err
 		}

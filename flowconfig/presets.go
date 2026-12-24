@@ -25,7 +25,7 @@ func RecommendedPreset() Preset {
 		Name:     "Прямые выходы с резервом через РФ",
 		Balancer: json.RawMessage(`{
    "strategy":{"type":"leastPing"},
-   "pingConfig":{"destination":"https://www.gstatic.com/generate_204","httpMethod":"HEAD","interval":"15s","timeout":"5s","sampling":3}
+   "pingConfig":{"destination":"https://www.gstatic.com/generate_204","httpMethod":"HEAD","interval":"60s","timeout":"3s","sampling":2}
  }`),
 	}
 }

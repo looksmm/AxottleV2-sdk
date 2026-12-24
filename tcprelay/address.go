@@ -32,7 +32,7 @@ func (b Binding) Valid() bool {
 	return b.Config.Valid() && (b.ClientAddress == "" || validName(b.ClientAddress) && b.ClientAddress != b.ServerName)
 }
 
-// The agent currently binds one IPv4. An extra A or AAAA can send a client
+// The agent binds a single IP. An extra A or AAAA can send a client
 // to a different endpoint even when the pinned listener probe succeeds.
 func (b Binding) CheckAddress(ctx context.Context, lookup func(context.Context, string) ([]string, error)) error {
 	if !b.Valid() {

@@ -3,6 +3,7 @@ package tcprelay
 import "errors"
 
 type Target struct {
+	Port   int    `json:"port"`
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	IP     string `json:"ip"`
